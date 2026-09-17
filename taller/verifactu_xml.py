@@ -72,18 +72,21 @@ def _num2(x) -> str:
     return f"{float(x or 0):.2f}"
 
 
+_limpiar_nif = verifactu.limpiar_nif
+
+
 # ---------------------------------------------------------- bloques reutilizables
 def _persona(parent, ns: str, tag: str, nombre: str, nif: str):
     """PersonaFisicaJuridica(ES)Type: NombreRazon + NIF (siempre en _NS_SUM)."""
     p = _e(parent, ns, tag)
     _e(p, _NS_SUM, "NombreRazon", (nombre or "")[:120])
-    _e(p, _NS_SUM, "NIF", nif)
+    _e(p, _NS_SUM, "NIF", _limpiar_nif(nif))
     return p
 
 
 def _id_factura(parent, nif_emisor: str, serie_numero: str, fecha_iso: str):
     idf = _e(parent, _NS_SUM, "IDFactura")
-    _e(idf, _NS_SUM, "IDEmisorFactura", nif_emisor)
+    _e(idf, _NS_SUM, "IDEmisorFactura", _limpiar_nif(nif_emisor))
     _e(idf, _NS_SUM, "NumSerieFactura", serie_numero)
     _e(idf, _NS_SUM, "FechaExpedicionFactura", _fecha(fecha_iso))
     return idf
@@ -91,7 +94,7 @@ def _id_factura(parent, nif_emisor: str, serie_numero: str, fecha_iso: str):
 
 def _id_factura_anulada(parent, nif_emisor: str, serie_numero: str, fecha_iso: str):
     idf = _e(parent, _NS_SUM, "IDFactura")
-    _e(idf, _NS_SUM, "IDEmisorFacturaAnulada", nif_emisor)
+    _e(idf, _NS_SUM, "IDEmisorFacturaAnulada", _limpiar_nif(nif_emisor))
     _e(idf, _NS_SUM, "NumSerieFacturaAnulada", serie_numero)
     _e(idf, _NS_SUM, "FechaExpedicionFacturaAnulada", _fecha(fecha_iso))
     return idf
@@ -100,7 +103,7 @@ def _id_factura_anulada(parent, nif_emisor: str, serie_numero: str, fecha_iso: s
 def _sistema_informatico(parent, nombre_razon: str, nif: str):
     si = _e(parent, _NS_SUM, "SistemaInformatico")
     _e(si, _NS_SUM, "NombreRazon", (nombre_razon or "")[:120])
-    _e(si, _NS_SUM, "NIF", nif)
+    _e(si, _NS_SUM, "NIF", _limpiar_nif(nif))
     for k, v in _SIF.items():
         _e(si, _NS_SUM, k, v)
     return si
@@ -112,7 +115,7 @@ def _encadenamiento(parent, anterior: dict | None):
         _e(enc, _NS_SUM, "PrimerRegistro", "S")
     else:
         ra = _e(enc, _NS_SUM, "RegistroAnterior")
-        _e(ra, _NS_SUM, "IDEmisorFactura", anterior["nif_emisor"])
+        _e(ra, _NS_SUM, "IDEmisorFactura", _limpiar_nif(anterior["nif_emisor"]))
         _e(ra, _NS_SUM, "NumSerieFactura", anterior["serie_numero"])
         _e(ra, _NS_SUM, "FechaExpedicionFactura", _fecha(anterior["fecha_iso"]))
         _e(ra, _NS_SUM, "Huella", anterior["huella"])

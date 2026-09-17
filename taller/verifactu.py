@@ -29,6 +29,15 @@ SOFTWARE_ID = "TALLERCOCHES"          # identificador interno (datos_json, event
 SOFTWARE_ID_SIF = "TC"
 SOFTWARE_VERSION = __version__
 
+def limpiar_nif(nif: str | None) -> str:
+    """El NIF/CIF se guarda tal cual lo escribe el usuario (a veces con guion o
+    espacios, p. ej. «B-22438311»), pero los XSD de la AEAT exigen exactamente 9
+    caracteres sin separadores. Se aplica tanto al calcular/guardar un registro
+    nuevo como al generar el XML (para que los ya guardados sin limpiar también
+    salgan bien)."""
+    return "".join(ch for ch in (nif or "") if ch.isalnum()).upper()
+
+
 #   desactivado  → nada
 #   local        → registro + huella encadenada + QR, sin enviar (Fase 1; antes 'verifactu')
 #   preproduccion→ además, envío al entorno de PRUEBAS de la AEAT (Fase 2)
@@ -170,7 +179,7 @@ def registrar_alta(repo, documento_id: int) -> dict | None:
     ):
         return None  # ya registrada
 
-    nif = (empresa["verifactu_nif_productor"] or empresa["nif"] or "").strip().upper()
+    nif = limpiar_nif(empresa["verifactu_nif_productor"] or empresa["nif"])
     campos = _campos_desde_documento(doc, nif)
     anterior = _ultima_huella(repo.db)
     huella = huella_alta(campos, anterior)
@@ -205,7 +214,7 @@ def registrar_anulacion(repo, documento_id: int) -> dict | None:
     ):
         return None
 
-    nif = (empresa["verifactu_nif_productor"] or empresa["nif"] or "").strip().upper()
+    nif = limpiar_nif(empresa["verifactu_nif_productor"] or empresa["nif"])
     campos = _campos_desde_documento(doc, nif)
     anterior = _ultima_huella(repo.db)
     huella = huella_anulacion(campos, anterior)
@@ -241,7 +250,7 @@ def registro_simulado(repo, documento_id: int) -> dict | None:
     if doc is None or doc["tipo"] != "factura":
         return None
     empresa = repo.get_empresa()
-    nif = (empresa["verifactu_nif_productor"] or empresa["nif"] or "").strip().upper()
+    nif = limpiar_nif(empresa["verifactu_nif_productor"] or empresa["nif"])
     campos = _campos_desde_documento(doc, nif)
     huella = huella_alta(campos, "")
     return {
