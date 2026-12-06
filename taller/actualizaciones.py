@@ -209,6 +209,8 @@ def _reiniciar(modo: str) -> None:
             log().exception("Fallo en la limpieza previa al reinicio")
     sys.stdout.flush()
     sys.stderr.flush()
+    # la copia nueva espera un momento a que esta suelte el bloqueo de instancia única
+    os.environ["TALLER_TRAS_ACTUALIZAR"] = "1"
     if modo not in ("appimage", "congelado"):
         try:
             os.chdir(_project_root())

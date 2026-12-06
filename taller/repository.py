@@ -789,6 +789,48 @@ class Repository:
         return (doc_row["tipo"] == domain.FACTURA
                 and doc_row["estado"] in ("anulado", "cobrado"))
 
+    def facturas_del_trabajo(self, documento_id: int) -> list[sqlite3.Row]:
+        """Facturas vigentes (no anuladas) del mismo trabajo que ``documento_id``.
+
+        Un trabajo es la cadena presupuesto → orden → albarán → factura enlazada por
+        ``origen_id``. Se sube hasta el primer documento y se recoge todo lo que ha
+        salido de cualquiera de ellos, incluidas facturas de anticipo y finales: así
+        se detecta también una factura hecha por otro camino (p. ej. la orden pasó a
+        albarán y este a factura, y luego se intenta facturar la orden)."""
+        return self.db.query(
+            """
+            WITH RECURSIVE
+              arriba(id, origen_id) AS (
+                SELECT id, origen_id FROM documento WHERE id = ?
+                UNION
+                SELECT d.id, d.origen_id FROM documento d JOIN arriba a ON d.id = a.origen_id
+              ),
+              trabajo(id) AS (
+                SELECT id FROM arriba
+                UNION
+                SELECT d.id FROM documento d JOIN trabajo t ON d.origen_id = t.id
+              )
+            SELECT * FROM documento
+            WHERE id IN (SELECT id FROM trabajo)
+              AND tipo = ? AND estado != 'anulado'
+            ORDER BY anio, secuencia
+            """,
+            (documento_id, domain.FACTURA),
+        )
+
+    @staticmethod
+    def _aviso_ya_facturado(facturas: list[sqlite3.Row]) -> str:
+        nums = ", ".join(f["numero"] for f in facturas)
+        if all(f["factura_tipo"] == domain.FACTURA_ANTICIPO for f in facturas):
+            return (
+                f"Este trabajo ya tiene la factura de anticipo {nums}.\n\n"
+                "El resto se factura con «Factura final del anticipo…» sobre esa "
+                "factura, no convirtiendo el documento (se cobraría dos veces).")
+        return (
+            f"Este trabajo ya está facturado: {nums}.\n\n"
+            "No se puede facturar dos veces. Si hay que rehacer la factura, anula "
+            "antes la existente.")
+
     def convertir_documento(self, documento_id: int, nuevo_tipo: str) -> int:
         """Genera un documento nuevo del tipo indicado copiando cabecera y líneas."""
         doc = self.get_documento(documento_id)
@@ -799,6 +841,10 @@ class Repository:
                 f"No se puede convertir {domain.TIPO_NOMBRE[doc['tipo']]} "
                 f"en {domain.TIPO_NOMBRE[nuevo_tipo]}"
             )
+        if nuevo_tipo == domain.FACTURA:
+            ya = self.facturas_del_trabajo(documento_id)
+            if ya:
+                raise ValueError(self._aviso_ya_facturado(ya))
         lineas = [
             {
                 "tipo": ln["tipo"], "codigo": ln["codigo"], "descripcion": ln["descripcion"],
@@ -861,6 +907,9 @@ class Repository:
                 "SELECT id FROM documento WHERE origen_id = ? AND factura_tipo = 'anticipo'",
                 (presupuesto_id,)):
             raise ValueError("Este presupuesto ya tiene una factura de anticipo.")
+        ya = self.facturas_del_trabajo(presupuesto_id)
+        if ya:
+            raise ValueError(self._aviso_ya_facturado(ya))
 
         lineas_pre = self._lineas_calc(presupuesto_id)
         total = domain.calcular_totales(lineas_pre, pre["descuento_pct"]).total

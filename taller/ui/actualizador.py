@@ -182,8 +182,14 @@ class GestorActualizaciones(QObject):
         except Exception:  # noqa: BLE001
             pass
 
+        def _antes_de_reiniciar() -> None:
+            self.ventana.db.close()
+            # suelta el bloqueo de instancia única para que la copia nueva pueda abrir
+            from .. import instancia
+            instancia.liberar()
+
         try:
-            actu.aplicar(Path(ruta), antes_de_reiniciar=self.ventana.db.close)
+            actu.aplicar(Path(ruta), antes_de_reiniciar=_antes_de_reiniciar)
         except actu.ErrorActualizacion as e:
             QMessageBox.critical(
                 self.ventana, "Actualización",

@@ -617,6 +617,23 @@ def run() -> int:
 
     _inicio = time.monotonic()
 
+    # Una sola copia abierta a la vez sobre la misma base de datos: con dos ventanas
+    # se puede facturar dos veces el mismo trabajo. Va antes de abrir la base de
+    # datos, la copia de seguridad o la migración, para que la segunda copia no
+    # llegue a tocar nada. Solo al reiniciar tras una actualización se espera un
+    # momento (la copia vieja tarda un instante en cerrarse del todo); si no, el
+    # aviso sale al momento.
+    import os
+
+    from .. import instancia
+    bloqueo = instancia.ruta_bloqueo(db_path())
+    espera = 5.0 if os.environ.pop("TALLER_TRAS_ACTUALIZAR", None) else 0.0
+    if not instancia.bloquear(bloqueo, espera=espera):
+        log().warning("Se intentó abrir una segunda copia; ya hay una abierta.")
+        QMessageBox.critical(None, f"{APP_NAME} ya está abierto",
+                             instancia.mensaje_ocupado(bloqueo, APP_NAME))
+        return 1
+
     # IMPORTANTE: la migración debe ir ANTES de tocar la base de datos nueva
     # (abrirla o incluso consultarla crea el fichero y anularía la migración).
     origen_migrado = migrar_datos_antiguos()

@@ -377,6 +377,7 @@ Todo se guarda en la carpeta **`datos/` dentro de la propia carpeta del programa
 taller-coches/
   datos/
     taller.db              ← base de datos
+    taller.db.lock         ← marca que el programa está abierto (no borrar)
     logo.png
     registro.log           ← registro de errores
     documentos/            ← PDF generados (presupuestos, facturas, fichas, historiales)
@@ -388,6 +389,12 @@ taller-coches/
   carpeta de datos del usuario del sistema (`%APPDATA%\taller-coches` / `~/.local/share`).
 - Al actualizar desde una versión anterior, los datos que estuvieran en la carpeta del
   sistema se **copian automáticamente** a `datos/` al arrancar (se conserva el original).
+- **Solo se puede abrir una vez a la vez.** Si el programa ya está abierto (en este
+  equipo o, con la carpeta de datos en red, en otro), una segunda copia muestra un aviso
+  con el equipo y la hora de apertura y no se abre: con dos ventanas se podía facturar
+  dos veces el mismo trabajo. El bloqueo lo lleva el sistema operativo sobre
+  `taller.db.lock`, así que si el programa se cierra de golpe (cuelgue, apagón) se suelta
+  solo y no hay que borrar nada.
 
 Al generar un PDF, la aplicación intenta abrirlo con el lector predeterminado. Si el
 equipo no tiene ningún lector de PDF asociado (o la asociación está rota), abre la
@@ -427,6 +434,11 @@ TALLER_DB=/media/usb/taller.db            taller-coches   # solo el fichero de B
 
 - Una factura, al guardarla, queda **emitida** (estado **Emitida**): **nunca** se queda en
   «abierto». Su estado solo puede ser **Emitida** o **Cobrada**.
+- **Un trabajo solo se factura una vez.** Al convertir en factura (o emitir una factura de
+  anticipo) se revisa toda la cadena presupuesto → orden → albarán: si ya hay una factura
+  vigente de ese trabajo, se avisa con su número y no se crea otra. Para rehacerla, se
+  anula la existente y se vuelve a convertir. Con anticipo, el resto se factura con
+  *Factura final del anticipo…*, no convirtiendo el documento.
 - Aunque una factura esté **cobrada** (bloqueada, solo lectura), sí se puede **enviar por
   correo**, **enviar la factura por WhatsApp** y **enviar el WhatsApp de agradecimiento**
   desde su editor (esos botones no la modifican). Solo se bloquea *Guardar*.

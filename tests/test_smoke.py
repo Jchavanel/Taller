@@ -1207,6 +1207,116 @@ def test_licencia_desactivada_sin_clave():
         licencia.CLAVE_PUBLICA_HEX = orig
 
 
+def test_no_se_factura_dos_veces_el_mismo_trabajo():
+    db = Database()
+    repo = Repository(db)
+    cid = repo.save_cliente({"nombre": "Doble Factura SL"})
+    lin = [{"descripcion": "Reparación", "cantidad": 1, "precio": 200, "iva_pct": 7}]
+
+    def falla(fn, *args, contiene=""):
+        try:
+            fn(*args)
+        except ValueError as e:
+            assert contiene in str(e), str(e)
+            return
+        raise AssertionError(f"{fn.__name__}{args} debía fallar")
+
+    # presupuesto -> orden -> albarán -> factura
+    p = repo.crear_documento({"tipo": domain.PRESUPUESTO, "cliente_id": cid}, lin)
+    o = repo.convertir_documento(p, domain.ORDEN)
+    a = repo.convertir_documento(o, domain.ALBARAN)
+    f = repo.convertir_documento(a, domain.FACTURA)
+    num_f = repo.get_documento(f)["numero"]
+    # ni el albarán otra vez, ni la orden ni el presupuesto por otro camino
+    falla(repo.convertir_documento, a, domain.FACTURA, contiene=num_f)
+    falla(repo.convertir_documento, o, domain.FACTURA, contiene=num_f)
+    falla(repo.convertir_documento, p, domain.FACTURA, contiene=num_f)
+    falla(repo.crear_factura_anticipo, p, 50, contiene=num_f)
+    # convertir en otros tipos sigue permitido
+    repo.convertir_documento(o, domain.ALBARAN)
+    # si se anula la factura, el trabajo se puede volver a facturar (una vez)
+    repo.anular_documento(f, "Error en el importe")
+    f2 = repo.convertir_documento(a, domain.FACTURA)
+    falla(repo.convertir_documento, o, domain.FACTURA,
+          contiene=repo.get_documento(f2)["numero"])
+    assert [x["id"] for x in repo.facturas_del_trabajo(p)] == [f2]
+
+    # con factura de anticipo, el resto va por la factura final, no por conversión
+    p2 = repo.crear_documento({"tipo": domain.PRESUPUESTO, "cliente_id": cid}, lin)
+    fa = repo.crear_factura_anticipo(p2, 50)
+    o2 = repo.convertir_documento(p2, domain.ORDEN)
+    falla(repo.convertir_documento, o2, domain.FACTURA, contiene="Factura final")
+    falla(repo.convertir_documento, p2, domain.FACTURA, contiene="anticipo")
+    ff = repo.crear_factura_final(fa)
+    assert repo.get_documento(ff)["factura_tipo"] == "final"
+    falla(repo.convertir_documento, o2, domain.FACTURA, contiene="ya está facturado")
+
+    # documentos de trabajos distintos no se estorban
+    p3 = repo.crear_documento({"tipo": domain.PRESUPUESTO, "cliente_id": cid}, lin)
+    assert repo.facturas_del_trabajo(p3) == []
+    repo.convertir_documento(p3, domain.FACTURA)
+
+
+def test_instancia_unica():
+    import subprocess
+
+    from taller import instancia
+
+    raiz = Path(__file__).resolve().parent.parent
+    ruta = instancia.ruta_bloqueo(tmp / "instancia.db")
+    assert ruta.name == "instancia.db.lock"
+    # proceso aparte que intenta abrir; si lo consigue, dice LISTO y espera
+    # (imprime su PID real: en Windows el python.exe de un venv es un lanzador que
+    # arranca el intérprete como proceso hijo, así que Popen.pid no es el que bloquea)
+    codigo = (
+        "import os, sys, time\n"
+        f"sys.path.insert(0, {str(raiz)!r})\n"
+        "from taller import instancia\n"
+        f"ok = instancia.bloquear({str(ruta)!r})\n"
+        "print(f'LISTO {os.getpid()}' if ok else 'OCUPADO', flush=True)\n"
+        "if ok and len(sys.argv) > 1: time.sleep(60)\n"
+    )
+
+    def otra_copia(esperar=False):
+        args = [sys.executable, "-c", codigo] + (["esperar"] if esperar else [])
+        return subprocess.Popen(args, stdout=subprocess.PIPE, text=True)
+
+    try:
+        # 1) con el programa abierto, una segunda copia no puede abrir
+        assert instancia.bloquear(ruta)
+        assert instancia.bloquear(ruta)            # volver a pedirlo no falla
+        p = otra_copia()
+        assert p.communicate(timeout=60)[0].strip() == "OCUPADO"
+        info = instancia.info_ocupante(ruta)
+        assert info and info["pid"] == str(os.getpid())
+        msg = instancia.mensaje_ocupado(ruta, "Taller de Coches")
+        assert "ya está abierto en este equipo desde las" in msg
+
+        # 2) al cerrarlo, la otra copia sí abre
+        instancia.liberar()
+        p = otra_copia()
+        assert p.communicate(timeout=60)[0].startswith("LISTO")
+
+        # 3) si la copia abierta se cierra de golpe, el bloqueo no se queda colgado
+        import signal
+        p = otra_copia(esperar=True)
+        pid_real = None
+        try:
+            linea = p.stdout.readline().split()
+            assert linea[0] == "LISTO", linea
+            pid_real = int(linea[1])
+            assert not instancia.bloquear(ruta)    # está abierta en el otro proceso
+            assert instancia.info_ocupante(ruta)["pid"] == str(pid_real)
+            os.kill(pid_real, signal.SIGTERM)      # "se cuelga y se cierra a lo bruto"
+        finally:
+            p.kill()
+            p.wait(timeout=30)
+            p.stdout.close()
+        assert instancia.bloquear(ruta, espera=5)
+    finally:
+        instancia.liberar()
+
+
 if __name__ == "__main__":
     for nombre, fn in list(globals().items()):
         if nombre.startswith("test_") and callable(fn):
